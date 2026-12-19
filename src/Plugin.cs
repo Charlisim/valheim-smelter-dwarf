@@ -17,7 +17,7 @@ namespace SmelterDwarf
     {
         public const string ModGuid = "com.csimon.smelterdwarf";
         public const string ModName = "SmelterDwarf";
-        public const string ModVersion = "0.1.0";
+        public const string ModVersion = "0.3.0";
 
         // Extra places treated as if a player stood there. Only the test rig fills this.
         public static readonly List<Vector3> TestAnchors = new List<Vector3>();
@@ -35,9 +35,12 @@ namespace SmelterDwarf
             var prefab = Config.Bind("General", "Prefab", "Dverger", "Vanilla creature prefab used as the dwarf's body.");
             var speed = Config.Bind("General", "WalkSpeed", 2.5f, "Walking speed in metres per second.");
             var radius = Config.Bind("General", "WorkRadius", 40f, "Stations and chests this far from the station the dwarf appeared at are his to tend.");
-            var carry = Config.Bind("Work", "CarryMax", 10, "Most items carried in one trip.");
-            var batch = Config.Bind("Work", "MinBatch", 4, "Free slots a station needs before the dwarf makes a trip, unless it is empty.");
+            var carry = Config.Bind("Work", "CarryMax", 30, "Most items carried in one trip.");
+            var batch = Config.Bind("Work", "MinBatch", 3, "Units a job must add up to before the dwarf sets out, unless a station is stopped waiting for them.");
             var coal = Config.Bind("Work", "CoalReserve", 40, "Wood is only burnt into coal while the chests hold less coal than this.");
+            var collect = Config.Bind("Work", "CollectOutput", true, "Pick up what stations drop and take it to a station that needs it, or else to a chest.");
+            var dropRadius = Config.Bind("Work", "DropRadius", 8f, "How far from a station its product may lie and still be picked up, in metres.");
+            var logStatus = Config.Bind("General", "LogStatus", false, "While the dwarf has nothing to do, log every ten seconds what he sees.");
             var ignoredItems = Config.Bind("Work", "IgnoredItems", "FineWood,RoundLog", "Item prefab names never fed to a station, comma separated.");
             var ignoredStations = Config.Bind("Work", "IgnoredStations", "", "Station prefab names the dwarf leaves alone, comma separated.");
 
@@ -46,6 +49,9 @@ namespace SmelterDwarf
                 Prefab = prefab.Value,
                 WalkSpeed = Mathf.Max(0.5f, speed.Value),
                 WorkRadius = radius.Value,
+                CollectOutput = collect.Value,
+                DropRadius = dropRadius.Value,
+                LogStatus = logStatus.Value,
                 Rules = new Rules
                 {
                     CarryMax = Mathf.Max(1, carry.Value),

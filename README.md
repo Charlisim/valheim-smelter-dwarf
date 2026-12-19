@@ -15,25 +15,39 @@ or stations, so nothing is left behind.
 
 ## How he works
 
-- He appears next to a station when a player is nearby and a public chest is within
-  `WorkRadius`, and leaves when no player is around.
-- He only uses items found in public player-built chests, and skips a chest while someone
-  has it open.
+He appears next to a station when a player is nearby and a public chest is within
+`WorkRadius`, and leaves when no player is around. Each outing is a route with one kind of
+item, chosen in this order:
+
+1. A station that is stopped for lack of ore or fuel is served first, even for one unit.
+2. Product lying next to the station that made it is taken to a chest once it adds up to
+   `MinBatch`, or once that station has finished.
+3. Stations that are still running are topped up, when at least `MinBatch` units can be
+   moved.
+
+On a route he picks up what a station just dropped before opening chests, takes enough for
+every station that wants the item (up to `CarryMax`), visits them all, and stores the rest.
+An item goes to the nearest chest that already holds it, else to the nearest empty chest,
+else to any chest with room.
+
+- He only uses public player-built chests, and skips one while someone has it open.
 - A station is fed only while a player's game simulates it, which is also the only time it
   smelts.
-- Wood goes to the kiln only while the chests hold less coal than `CoalReserve`.
-  `FineWood` and `RoundLog` are never burnt unless removed from `IgnoredItems`.
+- Wood goes to the kiln only while less coal than `CoalReserve` is around. `FineWood` and
+  `RoundLog` are never burnt unless removed from `IgnoredItems`.
+- Only what a nearby station makes, lying within `DropRadius` of one, is picked up.
 - Before every world save he puts what he carries back into a chest.
+- `LogStatus` logs what he sees every ten seconds while he has nothing to do.
 
 ## Limits
 
-- The server has no physics or pathfinding. He walks in straight lines between chest and
-  station at the height of those pieces, so he passes through walls.
-- He does not collect the finished bars.
+- The server has no physics or pathfinding. He walks in straight lines at the height of the
+  pieces he visits, so he passes through walls.
 - Chests holding items from mods the server does not have are left untouched.
 
 ## Build
 
 `~/.dotnet-sdk/dotnet build -c Release` writes `build/SmelterDwarf.dll`. `testrig/` is a
-separate plugin, not shipped, that builds a smelter, a kiln and a chest at the world centre
-of a throwaway world and logs their state, to exercise the dwarf on a server with no client.
+separate plugin, not shipped. By default it builds a smelter, a kiln and a chest at the world
+centre of a throwaway world and logs their state, to exercise the dwarf on a server with no
+client. With `SMELTERDWARF_RIG=play` it places them next to the first player who joins.

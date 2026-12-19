@@ -24,7 +24,7 @@ namespace SmelterDwarf
     internal sealed class Conversion
     {
         public ItemRef Input;
-        public string OutputPrefabName;
+        public ItemRef Output;
     }
 
     internal sealed class StationInfo
@@ -83,7 +83,7 @@ namespace SmelterDwarf
                 info.Conversions.Add(new Conversion
                 {
                     Input = input,
-                    OutputPrefabName = c.m_to != null ? c.m_to.gameObject.name : "",
+                    Output = ItemRef.From(c.m_to),
                 });
             }
             return info.Conversions.Count > 0 ? info : null;

@@ -5,7 +5,10 @@ using UnityEngine;
 
 namespace SmelterDwarf.TestRig
 {
-    // Not shipped. A dedicated server simulates the zones around the world centre by itself,
+    // Not shipped. Two modes, chosen by the SMELTERDWARF_RIG environment variable.
+    // "play": when a player joins, places a smelter, a kiln and a stocked chest next to them,
+    // so the dwarf can be watched from a real client.
+    // Anything else, headless: a dedicated server simulates the zones around the world centre by itself,
     // so stations placed there run with no client connected. This builds a smelter, a kiln and
     // a stocked chest there and logs their state, to exercise the dwarf end to end on a server.
     [BepInPlugin("com.csimon.smelterdwarf.testrig", "SmelterDwarfTestRig", "0.0.0")]
@@ -17,10 +20,12 @@ namespace SmelterDwarf.TestRig
         private float _timer;
         private float _uptime;
         private bool _built;
+        private bool _play;
 
         private void Awake()
         {
-            new Harmony("com.csimon.smelterdwarf.testrig").PatchAll(typeof(TestRig));
+            _play = System.Environment.GetEnvironmentVariable("SMELTERDWARF_RIG") == "play";
+            if (!_play) new Harmony("com.csimon.smelterdwarf.testrig").PatchAll(typeof(TestRig));
         }
 
         // The rig makes the server simulate the world centre, which a real dedicated server
@@ -54,6 +59,11 @@ namespace SmelterDwarf.TestRig
         {
             if (ZNet.instance == null || ZDOMan.instance == null || ZNetScene.instance == null || ObjectDB.instance == null) return;
             if (ZoneSystem.instance == null) return;
+            if (_play)
+            {
+                PlayUpdate();
+                return;
+            }
             if (!ZoneSystem.instance.IsActiveAreaLoaded()) return;
             _uptime += Time.deltaTime;
             if (_uptime < 5f) return;
@@ -65,6 +75,36 @@ namespace SmelterDwarf.TestRig
             Report();
         }
 
+        private void PlayUpdate()
+        {
+            if (_built) return;
+            foreach (ZNetPeer peer in ZNet.instance.GetPeers())
+            {
+                if (!peer.IsReady() || peer.m_characterID.IsNone()) continue;
+                _uptime += Time.deltaTime;
+                if (_uptime < 10f) return;
+                _built = true;
+                Vector3 at = peer.GetRefPos();
+                Place("smelter", at + new Vector3(7f, 0f, 0f), true);
+                Place("charcoal_kiln", at + new Vector3(-7f, 0f, 0f), true);
+                Stock(Place("piece_chest_wood", at + new Vector3(0f, 0f, 5f), true), 40);
+                Logger.LogInfo($"RIG placed a smelter, a kiln and a chest around {at}.");
+                return;
+            }
+        }
+
+        private static void Stock(ZDO chest, int copper)
+        {
+            var items = new Inventory("chest", null, 5, 2);
+            items.AddItem(ObjectDB.instance.GetItemPrefab("CopperOre"), copper);
+            items.AddItem(ObjectDB.instance.GetItemPrefab("Coal"), 15);
+            items.AddItem(ObjectDB.instance.GetItemPrefab("Wood"), 30);
+            items.AddItem(ObjectDB.instance.GetItemPrefab("FineWood"), 10);
+            var pkg = new ZPackage();
+            items.Save(pkg);
+            chest.Set(ZDOVars.s_items, pkg.GetArray());
+        }
+
         private void Build()
         {
             _built = true;
@@ -73,25 +113,19 @@ namespace SmelterDwarf.TestRig
             _pieces.Add(Place("charcoal_kiln", new Vector3(-8f, y, 0f)));
             _chest = Place("piece_chest_wood", new Vector3(0f, y, 6f));
 
-            var items = new Inventory("chest", null, 5, 2);
-            items.AddItem(ObjectDB.instance.GetItemPrefab("CopperOre"), 20);
-            items.AddItem(ObjectDB.instance.GetItemPrefab("Coal"), 15);
-            items.AddItem(ObjectDB.instance.GetItemPrefab("Wood"), 30);
-            items.AddItem(ObjectDB.instance.GetItemPrefab("FineWood"), 10);
-            var pkg = new ZPackage();
-            items.Save(pkg);
-            _chest.Set(ZDOVars.s_items, pkg.GetArray());
+            Stock(_chest, 20);
 
             Plugin.TestAnchors.Add(new Vector3(0f, y, 0f));
             Logger.LogInfo($"RIG built at height {y}.");
         }
 
-        private static ZDO Place(string prefabName, Vector3 pos)
+        private static ZDO Place(string prefabName, Vector3 pos, bool persistent = false)
         {
             ZNetView view = ZNetScene.instance.GetPrefab(prefabName).GetComponent<ZNetView>();
             ZDO zdo = ZDOMan.instance.CreateNewZDO(pos, prefabName.GetStableHashCode());
             zdo.SetPrefab(prefabName.GetStableHashCode());
-            zdo.Persistent = false;
+            // Clients only take over and simulate objects that are persistent.
+            zdo.Persistent = persistent;
             zdo.Type = view.m_type;
             zdo.Distant = view.m_distant;
             return zdo;
