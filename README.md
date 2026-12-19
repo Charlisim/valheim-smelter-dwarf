@@ -41,8 +41,10 @@ else to any chest with room.
 
 ## Limits
 
-- The server has no physics or pathfinding. He walks in straight lines at the height of the
-  pieces he visits, so he passes through walls.
+- The server has no physics. He finds his way on a flat map drawn from the pieces around
+  him: he goes round walls, stations and furniture and opens doors, then shuts them. He
+  does not know the terrain, moving things or upper floors, and walks straight through
+  when there is no way round.
 - Chests holding items from mods the server does not have are left untouched.
 
 ## Build

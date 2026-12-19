@@ -27,6 +27,11 @@ namespace SmelterDwarf
         private const float ChestStandoff = 1.3f;
         private const float StationStandoff = 2.4f;
         private const float DropStandoff = 0.6f;
+        private const float MapMargin = 10f;
+        private const float MaxReach = 6f;
+        private const float DoorOpenRange = 2.2f;
+        private const float DoorCloseRange = 3.2f;
+        private const float DoorInterval = 0.5f;
         private const float ThinkInterval = 1f;
         private const float HandInterval = 0.7f;
         private const float AckTimeout = 3f;
@@ -41,6 +46,11 @@ namespace SmelterDwarf
         private readonly List<StationView> _stations = new List<StationView>();
         private readonly List<ChestView> _chestViews = new List<ChestView>();
         private readonly List<DropView> _drops = new List<DropView>();
+        private readonly Footprints _footprints = new Footprints();
+        private readonly NavGrid _map = new NavGrid();
+        private readonly List<Vector3> _path = new List<Vector3>();
+        private readonly List<ZDO> _pathDoors = new List<ZDO>();
+        private readonly List<ZDO> _heldOpen = new List<ZDO>();
         private readonly Dictionary<int, ItemRef> _outputs = new Dictionary<int, ItemRef>();
 
         private ZDO _zdo;
@@ -49,6 +59,9 @@ namespace SmelterDwarf
         private Quaternion _rot = Quaternion.identity;
         private Vector3 _target;
         private Phase _phase = Phase.Idle;
+        private int _leg;
+        private Vector3 _lookAt;
+        private float _doorTimer;
         private Trip _trip;
         private int _stop;
         private int _given;
@@ -91,6 +104,7 @@ namespace SmelterDwarf
                 case Phase.Walking: if (Walk(dt)) StartActing(); break;
                 case Phase.Acting: Act(dt); break;
             }
+            TendDoors(dt);
             Publish(dt);
         }
 
@@ -117,6 +131,9 @@ namespace SmelterDwarf
         {
             _zdo = null;
             _trip = null;
+            _path.Clear();
+            _pathDoors.Clear();
+            _heldOpen.Clear();
             _carried = 0;
             _carriedItem = null;
             _phase = Phase.Idle;
@@ -313,25 +330,26 @@ namespace SmelterDwarf
                             nearest = drop;
                     }
                     if (nearest == null) return false;
-                    _target = StandPoint(_pos, nearest.Zdo.GetPosition(), DropStandoff);
+                    Route(nearest.Zdo.GetPosition(), DropStandoff);
                     return true;
 
                 case StopKind.TakeChest:
                     ZDO chestZdo = ZDOMan.instance.GetZDO(stop.Target);
                     if (chestZdo == null) return false;
-                    _target = StandPoint(_pos, chestZdo.GetPosition(), ChestStandoff);
+                    Route(chestZdo.GetPosition(), ChestStandoff);
                     return true;
 
                 case StopKind.Deliver:
                     ZDO stationZdo = ZDOMan.instance.GetZDO(stop.Target);
                     if (_carried == 0 || stationZdo == null || !OwnerOnline(stationZdo)) return false;
-                    _target = StandPoint(_pos, stationZdo.GetPosition(), StationStandoff);
+                    Route(stationZdo.GetPosition(), StationStandoff);
                     return true;
 
                 default:
                     if (_carried == 0) return false;
                     ChestView chest = Destination();
-                    _target = chest != null ? StandPoint(_pos, chest.Zdo.GetPosition(), ChestStandoff) : _pos;
+                    if (chest != null) Route(chest.Zdo.GetPosition(), ChestStandoff);
+                    else Stay();
                     return true;
             }
         }
@@ -464,13 +482,105 @@ namespace SmelterDwarf
             return chest != null && _chests.Put(chest, _carriedItem, _carried);
         }
 
+        private void Stay()
+        {
+            _path.Clear();
+            _path.Add(_pos);
+            _leg = 0;
+            _target = _pos;
+            _lookAt = _pos + _rot * Vector3.forward;
+        }
+
+        // Plans the walk to a piece around whatever stands in between. The map is redrawn for
+        // each walk because players keep building. With no way through he walks straight, as
+        // a stuck dwarf would be worse than one who cuts a corner.
+        private void Route(Vector3 piece, float standoff)
+        {
+            _path.Clear();
+            _pathDoors.Clear();
+            _leg = 0;
+            _lookAt = piece;
+
+            float low = Mathf.Min(_pos.y, piece.y), high = Mathf.Max(_pos.y, piece.y);
+            _map.Build(_home, _settings.WorkRadius + MapMargin, low + 0.4f, high + 1.7f, _nearby, _footprints, _zdo.m_uid);
+            float free = _map.NearestFree(piece, MaxReach);
+            List<Vector3> found = free < 0f ? null : _map.FindPath(_pos, piece, Mathf.Max(free + 0.3f, standoff), _pathDoors);
+            if (found == null || found.Count == 0)
+            {
+                if (_settings.LogStatus) _log.LogInfo($"No way round to {piece}; walking straight.");
+                _path.Add(StandPoint(_pos, piece, standoff));
+            }
+            else
+            {
+                _path.AddRange(found);
+            }
+
+            // The server has no ground: he climbs or descends evenly between where he is and
+            // the height of the piece he is going to.
+            float total = 0f, walked = 0f;
+            Vector3 previous = _pos;
+            foreach (Vector3 point in _path)
+            {
+                total += Utils.DistanceXZ(previous, point);
+                previous = point;
+            }
+            previous = _pos;
+            for (int i = 0; i < _path.Count; i++)
+            {
+                walked += Utils.DistanceXZ(previous, _path[i]);
+                previous = _path[i];
+                Vector3 point = _path[i];
+                point.y = Mathf.Lerp(_pos.y, piece.y, total > 0f ? walked / total : 1f);
+                _path[i] = point;
+            }
+            _target = _path[_path.Count - 1];
+            if (_settings.LogStatus) _log.LogInfo($"Route of {_path.Count} legs, {total:0.0} m, {_pathDoors.Count} doors.");
+        }
+
         private bool Walk(float dt)
         {
-            Vector3 before = _pos;
-            _pos = Vector3.MoveTowards(_pos, _target, _settings.WalkSpeed * dt);
-            Vector3 step = _pos - before;
-            if (step.sqrMagnitude > 1e-8f) _rot = Facing(step);
-            return (_pos - _target).sqrMagnitude < 1e-4f;
+            float budget = _settings.WalkSpeed * dt;
+            while (_leg < _path.Count && budget > 0f)
+            {
+                Vector3 before = _pos;
+                _pos = Vector3.MoveTowards(_pos, _path[_leg], budget);
+                Vector3 step = _pos - before;
+                budget -= step.magnitude;
+                if (step.sqrMagnitude > 1e-8f) _rot = Facing(step);
+                if ((_pos - _path[_leg]).sqrMagnitude < 1e-4f) _leg++;
+                else break;
+            }
+            if (_leg < _path.Count) return false;
+            _rot = Facing(_lookAt - _pos);
+            return true;
+        }
+
+        // Opens a closed door on his way as he reaches it and shuts the ones he opened once
+        // he is past. Doors answer to the same kind of order a player's use key sends.
+        private void TendDoors(float dt)
+        {
+            _doorTimer += dt;
+            if (_doorTimer < DoorInterval) return;
+            _doorTimer = 0f;
+
+            if (_phase == Phase.Walking)
+            {
+                foreach (ZDO door in _pathDoors)
+                {
+                    if (!door.IsValid() || _heldOpen.Contains(door) || door.GetInt(ZDOVars.s_state) != 0) continue;
+                    if (Utils.DistanceXZ(_pos, door.GetPosition()) > DoorOpenRange || !OwnerOnline(door)) continue;
+                    ZRoutedRpc.instance.InvokeRoutedRPC(door.GetOwner(), door.m_uid, "UseDoor", true);
+                    _heldOpen.Add(door);
+                }
+            }
+            for (int i = _heldOpen.Count - 1; i >= 0; i--)
+            {
+                ZDO door = _heldOpen[i];
+                if (door.IsValid() && Utils.DistanceXZ(_pos, door.GetPosition()) <= DoorCloseRange) continue;
+                if (door.IsValid() && door.GetInt(ZDOVars.s_state) != 0 && OwnerOnline(door))
+                    ZRoutedRpc.instance.InvokeRoutedRPC(door.GetOwner(), door.m_uid, "UseDoor", true);
+                _heldOpen.RemoveAt(i);
+            }
         }
 
         // Clients extrapolate with the velocity between updates, so it must be zero when standing.
@@ -480,8 +590,8 @@ namespace SmelterDwarf
             if (_netTimer < NetInterval) return;
             _netTimer = 0f;
 
-            bool walking = _phase == Phase.Walking && (_pos - _target).sqrMagnitude >= 1e-4f;
-            Vector3 velocity = walking ? (_target - _pos).normalized * _settings.WalkSpeed : Vector3.zero;
+            bool walking = _phase == Phase.Walking && _leg < _path.Count;
+            Vector3 velocity = walking ? (_path[_leg] - _pos).normalized * _settings.WalkSpeed : Vector3.zero;
 
             _zdo.SetPosition(_pos);
             _zdo.SetRotation(_rot);

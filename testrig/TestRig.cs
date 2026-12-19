@@ -20,6 +20,13 @@ namespace SmelterDwarf.TestRig
         private float _timer;
         private float _uptime;
         private bool _built;
+        private readonly List<ZDO> _walls = new List<ZDO>();
+        private readonly Collider[] _hits = new Collider[16];
+        private int _insideWall;
+        private int _samples;
+        private bool _wallsLogged;
+        private ZDO _door;
+        private int _doorState;
         private bool _play;
 
         private void Awake()
@@ -69,6 +76,7 @@ namespace SmelterDwarf.TestRig
             if (_uptime < 5f) return;
             if (!_built) Build();
 
+            CheckWalls();
             _timer += Time.deltaTime;
             if (_timer < 5f) return;
             _timer = 0f;
@@ -115,11 +123,20 @@ namespace SmelterDwarf.TestRig
 
             Stock(_chest, 20);
 
+            // A wall across the straight line from the chest to the smelter. With
+            // SMELTERDWARF_RIG=door one panel is a closed door, the short way through.
+            bool withDoor = System.Environment.GetEnvironmentVariable("SMELTERDWARF_RIG") == "door";
+            for (float z = -3f; z <= 9f; z += 2f)
+            {
+                if (withDoor && z == 3f) _door = Place("wood_door", new Vector3(4f, y, z), false, 90f);
+                else _walls.Add(Place("woodwall", new Vector3(4f, y, z), false, 90f));
+            }
+
             Plugin.TestAnchors.Add(new Vector3(0f, y, 0f));
             Logger.LogInfo($"RIG built at height {y}.");
         }
 
-        private static ZDO Place(string prefabName, Vector3 pos, bool persistent = false)
+        private static ZDO Place(string prefabName, Vector3 pos, bool persistent = false, float yaw = 0f)
         {
             ZNetView view = ZNetScene.instance.GetPrefab(prefabName).GetComponent<ZNetView>();
             ZDO zdo = ZDOMan.instance.CreateNewZDO(pos, prefabName.GetStableHashCode());
@@ -128,7 +145,43 @@ namespace SmelterDwarf.TestRig
             zdo.Persistent = persistent;
             zdo.Type = view.m_type;
             zdo.Distant = view.m_distant;
+            zdo.SetRotation(Quaternion.Euler(0f, yaw, 0f));
             return zdo;
+        }
+
+        // Ground truth from real physics, which only this rig has: the server built the walls
+        // here, so their colliders exist. Counts the frames the dwarf's body overlaps one.
+        private void CheckWalls()
+        {
+            if (!_wallsLogged && _walls.Count > 0 && ZNetScene.instance.FindInstance(_walls[0]) != null)
+            {
+                _wallsLogged = true;
+                var all = new Bounds(_walls[0].GetPosition(), Vector3.zero);
+                foreach (ZDO wall in _walls)
+                {
+                    ZNetView view = ZNetScene.instance.FindInstance(wall);
+                    if (view == null) continue;
+                    foreach (Collider c in view.GetComponentsInChildren<Collider>()) all.Encapsulate(c.bounds);
+                }
+                Logger.LogInfo($"RIG wall spans {all.min} to {all.max}.");
+            }
+            if (_door != null && _door.GetInt(ZDOVars.s_state) != _doorState)
+            {
+                _doorState = _door.GetInt(ZDOVars.s_state);
+                Logger.LogInfo($"RIG door state is now {_doorState}.");
+            }
+            foreach (ZDO zdo in ZDOMan.instance.m_objectsByID.Values)
+            {
+                if (zdo.GetPrefab() != "Dverger".GetStableHashCode()) continue;
+                _samples++;
+                int count = Physics.OverlapSphereNonAlloc(zdo.GetPosition() + Vector3.up, 0.25f, _hits);
+                for (int i = 0; i < count; i++)
+                {
+                    if (!_hits[i].transform.root.name.StartsWith("woodwall")) continue;
+                    _insideWall++;
+                    break;
+                }
+            }
         }
 
         private static int CountDrops(string prefabName)
@@ -164,7 +217,7 @@ namespace SmelterDwarf.TestRig
                 if (zdo.GetPrefab() != "Dverger".GetStableHashCode()) continue;
                 line.Append($" | dwarf pos={zdo.GetPosition()} persistent={zdo.Persistent} live={ZNetScene.instance.FindInstance(zdo) != null}");
             }
-            line.Append($" | ingots={CountDrops("Copper")} coalDrops={CountDrops("Coal")}");
+            line.Append($" | insideWall={_insideWall}/{_samples}");
             Logger.LogInfo(line.ToString());
         }
     }

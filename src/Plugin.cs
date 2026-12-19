@@ -17,7 +17,7 @@ namespace SmelterDwarf
     {
         public const string ModGuid = "com.csimon.smelterdwarf";
         public const string ModName = "SmelterDwarf";
-        public const string ModVersion = "0.3.0";
+        public const string ModVersion = "0.4.0";
 
         // Extra places treated as if a player stood there. Only the test rig fills this.
         public static readonly List<Vector3> TestAnchors = new List<Vector3>();
