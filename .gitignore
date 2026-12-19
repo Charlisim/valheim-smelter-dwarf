@@ -1,0 +1,10 @@
+.decomp/
+.tools/
+build/
+obj/
+bin/
+dist/
+Environment.props
+*.user
+.vs/
+.idea/
