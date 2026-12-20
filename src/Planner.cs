@@ -51,6 +51,13 @@ namespace SmelterDwarf
         public int CoalReserve;
         public HashSet<string> IgnoredItems;
         public HashSet<string> IgnoredStations;
+        public Dictionary<string, int> ItemReserves;
+
+        public int ReserveFor(string prefabName)
+        {
+            if (ItemReserves == null || string.IsNullOrEmpty(prefabName)) return 0;
+            return ItemReserves.TryGetValue(prefabName, out int min) && min > 0 ? min : 0;
+        }
     }
 
     internal static class Planner
@@ -90,7 +97,7 @@ namespace SmelterDwarf
         {
             var demands = new Dictionary<string, Demand>();
             var coal = ItemRef.From(ObjectDB.instance.GetItemPrefab(Coal)?.GetComponent<ItemDrop>());
-            int coalAround = coal != null ? Available(coal, chests, drops) : 0;
+            int coalAround = coal != null ? TotalStock(coal, chests, drops) : 0;
 
             foreach (var station in stations)
             {
@@ -104,7 +111,7 @@ namespace SmelterDwarf
                         if (rules.IgnoredItems.Contains(conversion.Input.PrefabName)) continue;
                         // Burning wood into coal is only worth it while coal is short.
                         if (conversion.Output?.PrefabName == Coal && coalAround >= rules.CoalReserve) continue;
-                        if (Available(conversion.Input, chests, drops) <= 0) continue;
+                        if (Available(conversion.Input, chests, drops, rules) <= 0) continue;
                         Add(demands, conversion.Input, new Need { Station = station, Amount = station.OreSpace, Starved = station.Queued == 0 });
                         oreComing = true;
                         break;
@@ -112,7 +119,7 @@ namespace SmelterDwarf
                 }
 
                 ItemRef fuel = station.Info.Fuel;
-                if (fuel != null && station.FuelSpace > 0 && (station.Queued > 0 || oreComing) && Available(fuel, chests, drops) > 0)
+                if (fuel != null && !rules.IgnoredItems.Contains(fuel.PrefabName) && station.FuelSpace > 0 && (station.Queued > 0 || oreComing) && Available(fuel, chests, drops, rules) > 0)
                     Add(demands, fuel, new Need { Station = station, IsFuel = true, Amount = station.FuelSpace, Starved = station.Fuel < 1f });
             }
 
@@ -122,7 +129,7 @@ namespace SmelterDwarf
                 if (demand.Starved != starved) continue;
                 // Stations burn slowly and kilns give one coal at a time; a trip for a single
                 // unit would never end.
-                if (!starved && Mathf.Min(demand.Total, Available(demand.Item, chests, drops)) < rules.MinBatch) continue;
+                if (!starved && Mathf.Min(demand.Total, Available(demand.Item, chests, drops, rules)) < rules.MinBatch) continue;
                 if (best == null || demand.Total > best.Total) best = demand;
             }
             if (best == null) return null;
@@ -131,7 +138,7 @@ namespace SmelterDwarf
             int want = Mathf.Min(best.Total, rules.CarryMax);
             Vector3 at = from;
             int got = TakePiles(trip, best.Item, drops, want, ref at);
-            got += TakeChests(trip, best.Item, chests, want - got, ref at);
+            got += TakeChests(trip, best.Item, chests, want - got, rules, ref at);
             if (got == 0) return null;
 
             Deliveries(trip, best.Needs, got, at);
@@ -175,14 +182,31 @@ namespace SmelterDwarf
             demand.Starved |= need.Starved;
         }
 
-        private static int Available(ItemRef item, List<ChestView> chests, List<DropView> drops)
+        private static int ChestStock(ItemRef item, List<ChestView> chests)
         {
             int total = 0;
             foreach (var chest in chests)
                 if (Usable(chest)) total += chest.Items.CountItems(item.SharedName);
+            return total;
+        }
+
+        private static int DropStock(ItemRef item, List<DropView> drops)
+        {
+            int total = 0;
             foreach (var drop in drops)
                 if (drop.Item.PrefabName == item.PrefabName) total += drop.Stack;
             return total;
+        }
+
+        private static int TotalStock(ItemRef item, List<ChestView> chests, List<DropView> drops)
+        {
+            return ChestStock(item, chests) + DropStock(item, drops);
+        }
+
+        private static int Available(ItemRef item, List<ChestView> chests, List<DropView> drops, Rules rules)
+        {
+            int spareInChests = Mathf.Max(0, ChestStock(item, chests) - rules.ReserveFor(item.PrefabName));
+            return DropStock(item, drops) + spareInChests;
         }
 
         private static bool Usable(ChestView chest)
@@ -225,8 +249,12 @@ namespace SmelterDwarf
             return got;
         }
 
-        private static int TakeChests(Trip trip, ItemRef item, List<ChestView> chests, int want, ref Vector3 at)
+        private static int TakeChests(Trip trip, ItemRef item, List<ChestView> chests, int want, Rules rules, ref Vector3 at)
         {
+            int spare = Mathf.Max(0, ChestStock(item, chests) - rules.ReserveFor(item.PrefabName));
+            want = Mathf.Min(want, spare);
+            if (want <= 0) return 0;
+
             var visited = new HashSet<ZDOID>();
             int got = 0;
             while (got < want)

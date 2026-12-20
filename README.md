@@ -4,14 +4,34 @@ A Dvergr who tends the smelters of a Valheim dedicated server. He carries ore an
 nearby chests to smelters, blast furnaces and other stations of that kind, and burns wood
 into coal when the chests run low on it.
 
-Server only. Players need no mod: the dwarf is a vanilla creature the server moves, and
-stations are fed through the game's own orders.
+Server only by default. Players need no mod: the dwarf is a vanilla creature the server moves,
+stations are fed through the game's own orders, and anyone can configure the dwarf from in-game
+chat (`!enano` / `!dwarf`). Clients that optionally also install `SmelterDwarf.dll` get a
+graphical configuration menu (`F7` or `/enano`) synced live with the server, while vanilla
+clients keep working untouched.
 
 ## Install and remove
 
-Copy `SmelterDwarf.dll` to `BepInEx/plugins/` on the dedicated server. To remove it, delete
-the file. The dwarf is never written to the world save and the mod stores nothing in chests
-or stations, so nothing is left behind.
+Copy `SmelterDwarf.dll` to `BepInEx/plugins/` on the dedicated server. Optionally copy the same
+`SmelterDwarf.dll` to `BepInEx/plugins/` on clients that want the graphical configuration menu.
+To remove it, delete the file. The dwarf is never written to the world save and the mod stores
+nothing in chests or stations, so nothing is left behind.
+
+## Chat commands & UI
+
+All chat commands run on the server and work for both vanilla and modded clients (they are
+intercepted privately so they don't spam public chat, and all changes persist to the server `.cfg`):
+
+- `!enano help` — command summary
+- `!enano status` — current dwarf state, ranges, blocklists and minimum reserves
+- `!enano on` / `!enano off` / `!enano toggle` — enable or disable the dwarf live
+- `!enano block <item|station>` / `!enano unblock <item|station>` — block or allow items or stations (Spanish, English or prefab names, e.g. `!enano block lino, cebada`, `!enano block molino`)
+- `!enano min <item> <amount>` — always leave at least `<amount>` of that item in chests (e.g. `!enano min madera 100`; `0` removes the reserve)
+- `!enano set <radio|dropradio|carbon|carga|lote|velocidad|recoger> <value>` — adjust ranges and thresholds live
+- `!enano list` — list known items and stations with `[BLOQ]` and `[min:N]` tags
+- `!enano ui` (or `/enano`, or hotkey `F7`) — open the graphical configuration UI (when installed on the client)
+
+Set `Permissions.AdminOnly = true` in the server `.cfg` to restrict edits to `adminlist.txt` admins.
 
 ## How he works
 

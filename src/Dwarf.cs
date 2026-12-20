@@ -38,7 +38,7 @@ namespace SmelterDwarf
         private const float NetInterval = 0.1f;
         private static readonly int ForwardSpeed = 438569 + ZSyncAnimation.GetHash("forward_speed");
 
-        private readonly Settings _settings;
+        private Settings _settings;
         private readonly ManualLogSource _log;
         private readonly Catalog _catalog = new Catalog();
         private readonly Chests _chests = new Chests();
@@ -77,6 +77,95 @@ namespace SmelterDwarf
         {
             _settings = settings;
             _log = log;
+        }
+
+        public void ApplySettings(Settings settings)
+        {
+            _settings = settings;
+            if (_zdo == null || _trip == null) return;
+
+            bool itemBlocked = _carriedItem != null && _settings.Rules.IgnoredItems.Contains(_carriedItem.PrefabName);
+            bool anyRemainingDeliveryBlocked = false;
+            for (int i = _trip.Stops.Count - 1; i > _stop; i--)
+            {
+                Stop s = _trip.Stops[i];
+                bool remove = itemBlocked && (s.Kind == StopKind.TakeChest || s.Kind == StopKind.Deliver);
+                if (!remove && s.Kind == StopKind.Deliver && s.Info != null && _settings.Rules.IgnoredStations.Contains(s.Info.PrefabName))
+                    remove = true;
+                if (remove)
+                {
+                    _trip.Stops.RemoveAt(i);
+                    anyRemainingDeliveryBlocked = true;
+                }
+            }
+
+            if (_stop >= 0 && _stop < _trip.Stops.Count)
+            {
+                Stop cur = _trip.Stops[_stop];
+                bool curBlocked = (itemBlocked && (cur.Kind == StopKind.TakeChest || cur.Kind == StopKind.Deliver))
+                    || (cur.Kind == StopKind.Deliver && cur.Info != null && _settings.Rules.IgnoredStations.Contains(cur.Info.PrefabName));
+                if (curBlocked)
+                {
+                    if (_carried > 0)
+                    {
+                        _trip.Stops.RemoveRange(_stop + 1, _trip.Stops.Count - (_stop + 1));
+                        NextStop();
+                    }
+                    else
+                    {
+                        EndTrip();
+                    }
+                    return;
+                }
+            }
+
+            if (anyRemainingDeliveryBlocked && _carried == 0 && _stop >= _trip.Stops.Count - 1)
+                EndTrip();
+        }
+
+        public string DescribeStatus(bool enabled)
+        {
+            if (!enabled) return "Desactivado";
+            if (_zdo == null || !_zdo.IsValid()) return "En espera (sin estaciones/cofres cerca de jugadores)";
+            if (_phase == Phase.Idle || _trip == null)
+                return $"En reposo ({_stations.Count} estaciones, {_chestViews.Count} cofres)";
+            string itemLabel = _carriedItem != null ? Aliases.ItemDisplay(_carriedItem.PrefabName) : "";
+            if (_carried > 0)
+                return $"Trabajando: llevando {_carried} {itemLabel}";
+            return $"Trabajando: yendo a por {itemLabel}";
+        }
+
+        public void CollectDiscovered(out List<string> items, out List<string> stations)
+        {
+            var itemSet = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+            var stationSet = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+
+            foreach (var entry in Aliases.KnownItems) itemSet.Add(entry.Prefab);
+            foreach (var entry in Aliases.KnownStations) stationSet.Add(entry.Prefab);
+
+            if (ZNetScene.instance != null && ZNetScene.instance.m_prefabs != null)
+            {
+                foreach (GameObject prefab in ZNetScene.instance.m_prefabs)
+                {
+                    if (prefab == null) continue;
+                    var smelter = prefab.GetComponent<Smelter>();
+                    if (smelter == null) continue;
+                    stationSet.Add(prefab.name);
+                    if (smelter.m_fuelItem != null) itemSet.Add(smelter.m_fuelItem.gameObject.name);
+                    if (smelter.m_conversion != null)
+                    {
+                        foreach (var conv in smelter.m_conversion)
+                        {
+                            if (conv.m_from != null) itemSet.Add(conv.m_from.gameObject.name);
+                        }
+                    }
+                }
+            }
+
+            items = new List<string>(itemSet);
+            items.Sort(System.StringComparer.OrdinalIgnoreCase);
+            stations = new List<string>(stationSet);
+            stations.Sort(System.StringComparer.OrdinalIgnoreCase);
         }
 
         public void Tick(float dt, List<Vector3> players)
@@ -421,7 +510,21 @@ namespace SmelterDwarf
             ZDO zdo = ZDOMan.instance.GetZDO(stop.Target);
             ChestInfo info = zdo != null ? _catalog.Chest(zdo.GetPrefab()) : null;
             if (info == null) return;
-            int taken = _chests.Take(_chests.Read(zdo, info), _carriedItem, stop.Amount);
+
+            int amount = stop.Amount;
+            int reserve = _settings.Rules.ReserveFor(_carriedItem.PrefabName);
+            if (reserve > 0)
+            {
+                Scan(_home);
+                int chestTotal = 0;
+                foreach (ChestView cv in _chestViews)
+                    if (cv.Writable && !Chests.InUse(cv.Zdo)) chestTotal += cv.Items.CountItems(_carriedItem.SharedName);
+                int spare = Mathf.Max(0, chestTotal - reserve);
+                amount = Mathf.Min(amount, spare);
+                if (amount <= 0) return;
+            }
+
+            int taken = _chests.Take(_chests.Read(zdo, info), _carriedItem, amount);
             _carried += taken;
             if (taken > 0) _log.LogInfo($"Took {taken} {_carriedItem.PrefabName} from a chest.");
         }
